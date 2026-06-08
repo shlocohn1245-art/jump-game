@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>משחק הקפיצה</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #1a1a2e;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      color: #fff;
+      overflow: hidden;
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin-bottom: 16px;
+      color: #e94560;
+      text-shadow: 0 0 20px rgba(233,69,96,0.6);
+      letter-spacing: 2px;
+    }
+
+    #game-wrap {
+      position: relative;
+    }
+
+    canvas {
+      display: block;
+      border-radius: 12px;
+      border: 3px solid #e94560;
+      box-shadow: 0 0 40px rgba(233,69,96,0.4), 0 0 80px rgba(233,69,96,0.15);
+      background: #16213e;
+    }
+
+    #instructions {
+      margin-top: 14px;
+      font-size: 0.95rem;
+      color: #a0aec0;
+      text-align: center;
+    }
+
+    #instructions span {
+      color: #e94560;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <h1>🏃 משחק הקפיצה</h1>
+  <div id="game-wrap">
+    <canvas id="c" width="800" height="300"></canvas>
+  </div>
+  <div id="instructions">
+    לחץ <span>Space / חץ למעלה / נגיעה</span> לקפוץ &nbsp;|&nbsp; לחץ פעמיים לקפיצה כפולה
+  </div>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    const W = canvas.width, H = canvas.height;
+    const GROUND = H - 60;
+
+    // ── Palette ──────────────────────────────────────────────
+    const COLOR = {
+      sky:      '#16213e',
+      ground:   '#e94560',
+      player:   '#0f3460',
+      playerAc: '#e94560',
+      obstacle: '#533483',
+      star:     'rgba(255,255,255,0.7)',
+      score:    '#ffffff',
+      dim:      'rgba(22,33,62,0.7)',
+    };
+
+    // ── Stars (background) ───────────────────────────────────
+    const stars = Array.from({length: 80}, () => ({
+      x: Math.random() * W,
+      y: Math.random() * (GROUND - 20),
+      r: Math.random() * 1.5 + 0.3,
+      speed: Math.random() * 0.3 + 0.05,
+    }));
+
+    // ── Player ───────────────────────────────────────────────
+    const player = {
+      x: 90, y: GROUND,
+      w: 38, h: 52,
+      vy: 0,
+      jumpsLeft: 2,
+      isOnGround: true,
+      frame: 0, frameTimer: 0,
+    };
+
+    const GRAVITY = 0.55;
+    const JUMP_FORCE = -13.5;
+
+    function jump() {
+      if (player.jumpsLeft > 0) {
+        player.vy = JUMP_FORCE;
+        player.jumpsLeft--;
+        player.isOnGround = false;
+      }
+    }
+
+    // ── Obstacles ────────────────────────────────────────────
+    let obstacles = [];
+    let obstacleTimer = 0;
+    let obstacleInterval = 100; // frames between spawns
+
+    function spawnObstacle() {
+      const types = [
+        { w: 24, h: 50, color: '#533483' },
+        { w: 20, h: 70, color: '#7b2d8b' },
+        { w: 40, h: 38, color: '#9b59b6' },
+      ];
+      const t = types[Math.floor(Math.random() * types.length)];
+      obstacles.push({ x: W + 20, y: GROUND, ...t });
+    }
+
+    // ── Particles ────────────────────────────────────────────
+    let particles = [];
+
+    function spawnParticles(x, y, color) {
+      for (let i = 0; i < 12; i++) {
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 6,
+          vy: Math.random() * -8 - 2,
+          alpha: 1,
+          color,
+          r: Math.random() * 5 + 2,
+          life: 1,
+        });
+      }
+    }
+
+    // ── Game State ───────────────────────────────────────────
+    let state = 'start'; // 'start' | 'play' | 'over'
+    let score = 0;
+    let highScore = 0;
+    let speed = 5;
+    let frame = 0;
+
+    function reset() {
+      player.y = GROUND;
+      player.vy = 0;
+      player.jumpsLeft = 2;
+      player.isOnGround = true;
+      obstacles = [];
+      particles = [];
+      obstacleTimer = 0;
+      score = 0;
+      speed = 5;
+      frame = 0;
+      state = 'play';
+    }
+
+    // ── Input ────────────────────────────────────────────────
+    document.addEventListener('keydown', e => {
+      if (e.code === 'Space' || e.code === 'ArrowUp') {
+        e.preventDefault();
+        handleAction();
+      }
+    });
+    canvas.addEventListener('pointerdown', handleAction);
+
+    function handleAction() {
+      if (state === 'start' || state === 'over') { reset(); return; }
+      if (state === 'play') jump();
+    }
+
+    // ── Draw helpers ─────────────────────────────────────────
+    function drawRoundedRect(x, y, w, h, r, fill, stroke) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      if (fill)   { ctx.fillStyle = fill;   ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+    }
+
+    function drawPlayer(x, y) {
+      const px = x - player.w / 2;
+      const py = y - player.h;
+
+      // Body
+      drawRoundedRect(px, py + 14, player.w, player.h - 14, 6,
+        player.isOnGround ? COLOR.player : '#1a6fa5', '#5aabff');
+
+      // Head
+      drawRoundedRect(px + 4, py, player.w - 8, 22, 8, '#2980b9', '#5aabff');
+
+      // Eyes
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.ellipse(px + 10, py + 8, 5, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1a1a2e';
+      ctx.beginPath();
+      ctx.ellipse(px + 11, py + 9, 3, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legs (animated)
+      const legAngle = player.isOnGround ? Math.sin(player.frame * 0.4) * 8 : 0;
+      ctx.strokeStyle = '#1a6fa5';
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+
+      ctx.beginPath();
+      ctx.moveTo(px + 10, py + player.h - 8);
+      ctx.lineTo(px + 10 + legAngle, py + player.h + 10);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(px + 26, py + player.h - 8);
+      ctx.lineTo(px + 26 - legAngle, py + player.h + 10);
+      ctx.stroke();
+
+      // Jump trail
+      if (!player.isOnGround) {
+        ctx.fillStyle = 'rgba(90,171,255,0.15)';
+        for (let i = 1; i <= 4; i++) {
+          drawRoundedRect(px - i * 8, py + 14 + i * 2, player.w, player.h - 14, 6,
+            `rgba(41,128,185,${0.12 - i * 0.025})`);
+        }
+      }
+    }
+
+    function drawObstacle(o) {
+      const py = o.y - o.h;
+      drawRoundedRect(o.x, py, o.w, o.h, 5, o.color, '#c0a0f0');
+
+      // Spikes on top
+      ctx.fillStyle = '#c0a0f0';
+      const spikes = Math.floor(o.w / 12);
+      for (let i = 0; i < spikes; i++) {
+        const sx = o.x + i * (o.w / spikes) + 4;
+        ctx.beginPath();
+        ctx.moveTo(sx, py);
+        ctx.lineTo(sx + 6, py - 10);
+        ctx.lineTo(sx + 12, py);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    function drawGround() {
+      ctx.fillStyle = COLOR.ground;
+      ctx.fillRect(0, GROUND, W, 4);
+
+      // Ground line glow
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = '#e94560';
+      ctx.fillRect(0, GROUND, W, 2);
+      ctx.shadowBlur = 0;
+    }
+
+    function drawStars(dx) {
+      ctx.fillStyle = COLOR.star;
+      for (const s of stars) {
+        s.x -= s.speed * dx;
+        if (s.x < 0) s.x = W;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawHUD() {
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 22px Segoe UI';
+      ctx.textAlign = 'left';
+      ctx.fillText(`ניקוד: ${Math.floor(score)}`, 20, 36);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#a0aec0';
+      ctx.font = '16px Segoe UI';
+      ctx.fillText(`שיא: ${Math.floor(highScore)}`, W - 20, 36);
+
+      // Speed indicator
+      ctx.textAlign = 'left';
+      ctx.fillStyle = `hsl(${120 - (speed - 5) * 15}, 80%, 60%)`;
+      ctx.font = '13px Segoe UI';
+      ctx.fillText(`מהירות: ${'▮'.repeat(Math.min(Math.floor(speed - 4), 10))}`, 20, 58);
+    }
+
+    function drawScreen(title, sub1, sub2) {
+      ctx.fillStyle = COLOR.dim;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#e94560';
+      ctx.font = 'bold 42px Segoe UI';
+      ctx.shadowBlur = 20;
+      ctx.shadowColor = '#e94560';
+      ctx.fillText(title, W / 2, H / 2 - 30);
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = '#fff';
+      ctx.font = '22px Segoe UI';
+      ctx.fillText(sub1, W / 2, H / 2 + 16);
+
+      if (sub2) {
+        ctx.fillStyle = '#a0aec0';
+        ctx.font = '16px Segoe UI';
+        ctx.fillText(sub2, W / 2, H / 2 + 48);
+      }
+      ctx.textAlign = 'left';
+    }
+
+    // ── Collision ────────────────────────────────────────────
+    function collides(o) {
+      const px = player.x - player.w / 2 + 6;
+      const py = player.y - player.h + 6;
+      return (
+        px < o.x + o.w - 4 &&
+        px + player.w - 12 > o.x + 4 &&
+        py < o.y &&
+        py + player.h - 12 > o.y - o.h
+      );
+    }
+
+    // ── Main loop ────────────────────────────────────────────
+    function update() {
+      frame++;
+
+      // Increase speed over time
+      if (state === 'play') {
+        score += speed * 0.04;
+        speed = 5 + score * 0.012;
+        obstacleInterval = Math.max(55, 100 - score * 0.15);
+      }
+
+      // Stars always scroll
+      // (handled in drawStars)
+
+      if (state !== 'play') return;
+
+      // Player physics
+      player.vy += GRAVITY;
+      player.y += player.vy;
+
+      if (player.y >= GROUND) {
+        player.y = GROUND;
+        player.vy = 0;
+        player.isOnGround = true;
+        player.jumpsLeft = 2;
+      }
+
+      // Animate legs
+      player.frameTimer++;
+      if (player.frameTimer > 4) { player.frame++; player.frameTimer = 0; }
+
+      // Obstacles
+      obstacleTimer++;
+      if (obstacleTimer >= obstacleInterval) {
+        spawnObstacle();
+        obstacleTimer = 0;
+      }
+
+      for (const o of obstacles) {
+        o.x -= speed;
+        if (collides(o)) {
+          spawnParticles(player.x, player.y - player.h / 2, '#e94560');
+          highScore = Math.max(highScore, score);
+          state = 'over';
+        }
+      }
+      obstacles = obstacles.filter(o => o.x + o.w > -10);
+
+      // Particles
+      for (const p of particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.3;
+        p.life -= 0.03;
+        p.alpha = p.life;
+      }
+      particles = particles.filter(p => p.life > 0);
+    }
+
+    function draw() {
+      // Background
+      ctx.fillStyle = COLOR.sky;
+      ctx.fillRect(0, 0, W, H);
+
+      drawStars(speed);
+      drawGround();
+
+      if (state !== 'start') {
+        // Obstacles
+        for (const o of obstacles) drawObstacle(o);
+
+        // Particles
+        for (const p of particles) {
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Player
+        drawPlayer(player.x, player.y);
+        drawHUD();
+      }
+
+      if (state === 'start') {
+        // Draw idle player
+        drawPlayer(player.x, player.y);
+        drawScreen('🏃 משחק הקפיצה', 'לחץ Space, חץ למעלה, או נגע במסך', 'קפץ פעמיים לקפיצה כפולה!');
+      } else if (state === 'over') {
+        drawScreen(
+          '💥 נכשלת!',
+          `ניקוד: ${Math.floor(score)}  |  שיא: ${Math.floor(highScore)}`,
+          'לחץ Space לנסות שוב'
+        );
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
